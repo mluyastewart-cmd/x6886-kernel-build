@@ -1,20 +1,127 @@
-name: x86_64 Ubuntu 24.04 Build
+name: X6886 original GKI + KernelSU-Next (no SUSFS)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build.yml"
+      - "scripts/**"
+      - "stock-inputs/**"
+      - "README.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: x6886-kernel-build-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-24.04
-    steps:
-      - name: Check runner specs and disk
-        run: |
-          uname -m
-          lsb_release -ds
-          nproc
-          free -h
-          df -h
+    timeout-minutes: 360
+    env:
+      STOCK_INPUT_DIR: ${{ github.workspace }}/stock-inputs
+      WORK_DIR: ${{ runner.temp }}/x6886-work
 
-      - name: Checkout repository
+    steps:
+      - name: Checkout build repository
         uses: actions/checkout@v4
-        
+
+      - name: Inspect runner and enforce disk requirement
+        shell: bash
+        run: |
+          set -euxo pipefail
+          uname -a
+          lsb_release -a
+          echo "CPU: $(nproc)"
+          free -h
+          df -h /
+          FREE_KB=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
+          echo "Available workspace KB: $FREE_KB"
+          if (( FREE_KB < 50000000 )); then
+            echo "::error::At least 50 GB free disk is required by scripts/build_x6886.sh. This runner reports less."
+            exit 1
+          fi
+
+      - name: Install build prerequisites
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential curl flex git gnupg gperf \
+            libelf-dev libncurses-dev libssl-dev lz4 pahole \
+            perl python3 python3-venv python3-pip rsync unzip \
+            zip zstd xz-utils
+
+      - name: Install repo launcher
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p "$HOME/bin"
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo \
+            -o "$HOME/bin/repo"
+          chmod 0755 "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          "$HOME/bin/repo" --version
+
+      - name: Verify stock inputs
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test -s "$STOCK_INPUT_DIR/config.txt"
+          test -s "$STOCK_INPUT_DIR/Module.symvers"
+          grep -q '^CONFIG_CC_VERSION_TEXT=.*clang version 19.0.1' \
+            "$STOCK_INPUT_DIR/config.txt"
+          grep -q '^0xe976b219[[:space:]]module_layout[[:space:]]vmlinux' \
+            "$STOCK_INPUT_DIR/Module.symvers"
+          sha256sum "$STOCK_INPUT_DIR/config.txt" \
+            "$STOCK_INPUT_DIR/Module.symvers" \
+            | tee "$GITHUB_WORKSPACE/stock-inputs.sha256"
+
+      - name: Build original X6886 GKI with KernelSU-Next
+        shell: bash
+        run: |
+          set -euxo pipefail
+          export PATH="$HOME/bin:$PATH"
+          bash scripts/build_x6886.sh
+
+      - name: Publish build summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## X6886 kernel build"
+            echo
+            echo "- Kernel source: b575a0b6e6473964ce34c8c826208c18ca54c498"
+            echo "- KernelSU-Next: v3.4.2"
+            echo "- SUSFS: excluded"
+            echo
+            if [ -f out-x6886/report/status.txt ]; then
+              cat out-x6886/report/status.txt
+            else
+              echo "Build did not reach the final status gate."
+            fi
+            echo
+            if [ -f out-x6886/report/kmi-compare.txt ]; then
+              echo "### KMI comparison"
+              echo '```text'
+              cat out-x6886/report/kmi-compare.txt
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload kernel and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: x6886-kernelsu-next-${{ github.run_number }}
+          path: |
+            out-x6886/dist/**
+            out-x6886/report/**
+            stock-inputs.sha256
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 14
