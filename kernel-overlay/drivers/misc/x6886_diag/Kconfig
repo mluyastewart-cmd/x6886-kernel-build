@@ -1,0 +1,7 @@
+config X6886_DIAG
+	bool "X6886 RAM diagnostics and touchscreen tracking"
+	depends on ARM64 && INPUT
+	help
+	  Exposes aggregate RAM/swap statistics and a read-only stream of
+	  physical multitouch input events for local diagnostics. It does not
+	  inspect application memory, synthesize touches, or redirect input.
