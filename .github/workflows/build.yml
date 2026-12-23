@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 360
     env:
       STOCK_INPUT_DIR: ${{ github.workspace }}/stock-inputs
-      WORK_DIR: ${{ runner.temp }}/x6886-work
+      WORK_DIR: ${{ github.workspace }}/work
 
     steps:
       - name: Checkout build repository
