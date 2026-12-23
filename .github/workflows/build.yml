@@ -1,0 +1,20 @@
+name: x86_64 Ubuntu 24.04 Build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check runner specs and disk
+        run: |
+          uname -m
+          lsb_release -ds
+          nproc
+          free -h
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        
