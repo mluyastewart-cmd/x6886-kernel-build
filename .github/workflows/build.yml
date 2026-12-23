@@ -1,0 +1,36 @@
+name: Build X6886 Kernel Modules
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl git make bc bison flex libssl-dev libelf-dev python3 tar zstd
+
+      - name: Fetch Android Clang 19.0.1 (clang-r536225)
+        run: |
+          mkdir -p "$HOME/toolchains/clang-r536225"
+          curl -fsSL "https://googlesource.com" \
+            | tar -xz -C "$HOME/toolchains/clang-r536225"
+          echo "$HOME/toolchains/clang-r536225/bin" >> "$GITHUB_PATH"
+          "$HOME/toolchains/clang-r536225/bin/clang" --version
+
+      - name: Fetch pinned module commits
+        run: |
+          mkdir -p src/devices_modules src/mediatek_modules
+
+          git -C src/devices_modules init
+          git -C src/devices_modules remote add origin "https://github.com"
+          git -C src/devices_modules fetch --depth 1 origin 11270076a6d09a372f2adadf03f5acce973c8909
+          git -C src/devices_modules checkout FETCH_HEAD
+
+          git -C src/mediatek_modules init
+          git -C src/mediatek_modules remote add origin "https://github.com"
+          git -C src/mediatek_modules fetch --depth 1 origin 311196bfcac18197a9f2a71379953d59774841bb
+          git -C src/mediatek_modules checkout FETCH_HEAD
+          
