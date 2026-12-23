@@ -40,6 +40,17 @@ curl -fsSL "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/$KSU_R
 grep -Fq 'obj-$(CONFIG_KSU) += kernelsu/' common/drivers/Makefile || die "KernelSU Makefile entry missing"
 grep -Fq 'source "drivers/kernelsu/Kconfig"' common/drivers/Kconfig || die "KernelSU Kconfig entry missing"
 
+# Install the X6886 passive diagnostics overlay (aggregate RAM + read-only
+# touchscreen event trace). It never reads app memory or injects/redirects input.
+mkdir -p common/drivers/misc/x6886_diag
+cp "$ROOT_DIR/kernel-overlay/drivers/misc/x6886_diag/Kconfig" common/drivers/misc/x6886_diag/Kconfig
+cp "$ROOT_DIR/kernel-overlay/drivers/misc/x6886_diag/Makefile" common/drivers/misc/x6886_diag/Makefile
+cp "$ROOT_DIR/kernel-overlay/drivers/misc/x6886_diag/x6886_diag.c" common/drivers/misc/x6886_diag/x6886_diag.c
+grep -Fq 'source "drivers/misc/x6886_diag/Kconfig"' common/drivers/misc/Kconfig ||
+  printf '\nsource "drivers/misc/x6886_diag/Kconfig"\n' >> common/drivers/misc/Kconfig
+grep -Fq 'obj-$(CONFIG_X6886_DIAG) += x6886_diag/' common/drivers/misc/Makefile ||
+  printf '\nobj-$(CONFIG_X6886_DIAG) += x6886_diag/\n' >> common/drivers/misc/Makefile
+
 python3 - "$STOCK_INPUT_DIR/config.txt" "$WORK_DIR/common/x6886_stock_defconfig" <<'PY'
 import re, sys
 src, dst = sys.argv[1:]
@@ -49,7 +60,7 @@ for key in ("CONFIG_KSU",):
 if re.search(r"(?m)^CONFIG_(?:SUSFS|KSU_SUSFS)=y$", text):
     raise SystemExit("Stock config contains an enabled SUSFS option; refusing.")
 text = text.rstrip() + "\n\n# KernelSU-Next only; SUSFS intentionally excluded\n"
-text += "CONFIG_KSU=y\n"
+text += "CONFIG_KSU=y\\nCONFIG_X6886_DIAG=y\\n"
 open(dst, "w", encoding="utf-8").write(text)
 PY
 
