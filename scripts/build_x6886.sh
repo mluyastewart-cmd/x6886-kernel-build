@@ -44,12 +44,12 @@ python3 - "$STOCK_INPUT_DIR/config.txt" "$WORK_DIR/common/x6886_stock_defconfig"
 import re, sys
 src, dst = sys.argv[1:]
 text = open(src, encoding="utf-8", errors="replace").read()
-for key in ("CONFIG_KSU", "CONFIG_KSU_KPROBE_HOOKS", "CONFIG_KPROBES", "CONFIG_KPROBE_EVENTS"):
+for key in ("CONFIG_KSU",):
     text = re.sub(r"(?m)^" + re.escape(key) + r"=.*(?:\n|$)", "", text)
 if re.search(r"(?m)^CONFIG_(?:SUSFS|KSU_SUSFS)=y$", text):
     raise SystemExit("Stock config contains an enabled SUSFS option; refusing.")
 text = text.rstrip() + "\n\n# KernelSU-Next only; SUSFS intentionally excluded\n"
-text += "CONFIG_KSU=y\nCONFIG_KSU_KPROBE_HOOKS=y\nCONFIG_KPROBES=y\nCONFIG_KPROBE_EVENTS=y\n"
+text += "CONFIG_KSU=y\n"
 open(dst, "w", encoding="utf-8").write(text)
 PY
 
