@@ -67,7 +67,10 @@ IMAGE="$DIST_DIR/Image"
 [[ -s "$IMAGE" ]] || die "Kleaf did not produce dist/Image."
 strings "$IMAGE" | grep -Fq "$EXPECTED_RELEASE" || die "Built image release string mismatch."
 
-NEW_SYMVERS="$(find "$DIST_DIR" "$WORK_DIR" -type f -name Module.symvers -not -path '*/.repo/*' -not -path '*/bazel-*/*' | sort | tail -n1)"
+NEW_SYMVERS="$(find "$DIST_DIR" -type f -name Module.symvers -print -quit)"
+if [[ -z "$NEW_SYMVERS" ]]; then
+  NEW_SYMVERS="$(find "$WORK_DIR" -type f -name Module.symvers -not -path '*/.repo/*' -not -path '*/bazel-*/*' -print -quit)"
+fi
 [[ -s "$NEW_SYMVERS" ]] || die "Generated Module.symvers not found."
 
 python3 - "$STOCK_INPUT_DIR/Module.symvers" "$NEW_SYMVERS" "$REPORT_DIR/kmi-compare.txt" <<'PY'
