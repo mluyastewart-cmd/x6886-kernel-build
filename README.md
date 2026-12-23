@@ -61,7 +61,8 @@ echo '4c8bf158957f3e77dae6e7a0b979519f600fb9684f859f14349c6702b5865224  x6886-st
 2. Checks out the exact supplied kernel commit.
 3. Integrates KernelSU-Next at the pinned release tag.
 4. Applies the supplied kernel config as a Kleaf defconfig fragment and enables
-   the KSU kprobe backend.
+   the built-in X6886 diagnostics overlay (aggregate RAM statistics and passive
+   touchscreen multitouch-event tracing).
 5. Builds the arm64 kernel distribution with Kleaf.
 6. Checks the expected kernel release string.
 7. Performs a strict preliminary comparison of stock and generated
@@ -69,6 +70,17 @@ echo '4c8bf158957f3e77dae6e7a0b979519f600fb9684f859f14349c6702b5865224  x6886-st
 
 A non-zero result from the KMI comparison is a hard failure. Do not weaken the
 comparison to make a build pass.
+
+## X6886 diagnostics overlay
+
+When `CONFIG_X6886_DIAG=y` is built successfully, the kernel registers `/dev/x6886_diag`.
+The node is created with mode `0600` (root-only). Its ioctl reports aggregate
+system RAM/swap counters; reads return passive touchscreen events including
+`ABS_MT_SLOT`, `ABS_MT_TRACKING_ID`, `ABS_MT_POSITION_X/Y`, pressure and
+`BTN_TOUCH`, with monotonic timestamps. This is diagnostic telemetry only: it
+does not read another app's private memory, infer game targets, synthesize
+input, or move/redirect a finger. Device-specific runtime availability still
+needs verification on the phone.
 
 ## Important limitations
 
