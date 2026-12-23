@@ -15,22 +15,23 @@ jobs:
       - name: Fetch Android Clang 19.0.1 (clang-r536225)
         run: |
           mkdir -p "$HOME/toolchains/clang-r536225"
-          curl -fsSL "https://googlesource.com" \
-            | tar -xz -C "$HOME/toolchains/clang-r536225"
+          CLANG_URL="https://googlesource.com"
+          curl -fsSL "$CLANG_URL" | tar -xz -C "$HOME/toolchains/clang-r536225"
           echo "$HOME/toolchains/clang-r536225/bin" >> "$GITHUB_PATH"
           "$HOME/toolchains/clang-r536225/bin/clang" --version
 
       - name: Fetch pinned module commits
         run: |
           mkdir -p src/devices_modules src/mediatek_modules
+          ORG="mt6789-transsion"
 
           git -C src/devices_modules init
-          git -C src/devices_modules remote add origin "https://github.com"
+          git -C src/devices_modules remote add origin "https://github.com{ORG}/android_kernel_devices_modules-6.12.git"
           git -C src/devices_modules fetch --depth 1 origin 11270076a6d09a372f2adadf03f5acce973c8909
           git -C src/devices_modules checkout FETCH_HEAD
 
           git -C src/mediatek_modules init
-          git -C src/mediatek_modules remote add origin "https://github.com"
+          git -C src/mediatek_modules remote add origin "https://github.com{ORG}/android_vendor_mediatek_kernel_modules-6.12.git"
           git -C src/mediatek_modules fetch --depth 1 origin 311196bfcac18197a9f2a71379953d59774841bb
           git -C src/mediatek_modules checkout FETCH_HEAD
           
