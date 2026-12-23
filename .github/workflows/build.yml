@@ -1,128 +1,866 @@
-name: X6886 original GKI + KernelSU-Next (no SUSFS)
+#!/usr/bin/env bash
+set -Eeuo pipefail
+[[ -f README.md && -d kernel-overlay ]] || { echo "run me from the repo root" >&2; exit 1; }
 
-on:
-  workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/build.yml"
-      - "scripts/**"
-      - "kernel-overlay/**"
-      - "stock-inputs/**"
-      - "README.md"
+D=kernel-overlay/drivers/misc/x6886_diag
 
-permissions:
-  contents: read
+cat > "$D/x6886_diag_abi.h" <<'X6886_EOF'
+/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef _UAPI_X6886_DIAG_ABI_H
+#define _UAPI_X6886_DIAG_ABI_H
 
-concurrency:
-  group: x6886-kernel-build-${{ github.ref }}
-  cancel-in-progress: false
+#include <linux/types.h>
+#include <linux/ioctl.h>
 
-jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 360
-    env:
-      STOCK_INPUT_DIR: ${{ github.workspace }}/stock-inputs
-      WORK_DIR: ${{ github.workspace }}/work
+#define X6886_IOC_MAGIC   0xB7
+#define X6886_ABI_VERSION 3
+#define X6886_VMA_NAME    64
+#define X6886_MAX_MAPS    8192
+#define X6886_MAX_XFER    (64u << 20)
 
-    steps:
-      - name: Checkout build repository
-        uses: actions/checkout@v4
+struct x6886_ram_stats {
+	__u64 totalram_bytes;
+	__u64 freeram_bytes;
+	__u64 bufferram_bytes;
+	__u64 sharedram_bytes;
+	__u64 totalswap_bytes;
+	__u64 freeswap_bytes;
+};
 
-      - name: Inspect runner and enforce disk requirement
-        shell: bash
-        run: |
-          set -euxo pipefail
-          uname -a
-          lsb_release -a
-          echo "CPU: $(nproc)"
-          free -h
-          df -h /
-          FREE_KB=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
-          echo "Available workspace KB: $FREE_KB"
-          if (( FREE_KB < 50000000 )); then
-            echo "::error::At least 50 GB free disk is required by scripts/build_x6886.sh. This runner reports less."
-            exit 1
-          fi
+struct x6886_touch_event {
+	__u64 timestamp_ns;
+	__s32 type;
+	__s32 code;
+	__s32 value;
+};
 
-      - name: Install build prerequisites
-        shell: bash
-        run: |
-          set -euxo pipefail
-          sudo apt-get update
-          sudo apt-get install -y \
-            bc bison build-essential curl flex git gnupg gperf \
-            libelf-dev libncurses-dev libssl-dev lz4 pahole \
-            perl python3 python3-venv python3-pip rsync unzip \
-            zip zstd xz-utils
+struct x6886_vma_info {
+	__u64 start;
+	__u64 end;
+	__u64 size;
+	__u64 vm_flags;
+	__u32 prot;
+	__u32 pad;
+	char  name[X6886_VMA_NAME];
+};
 
-      - name: Install repo launcher
-        shell: bash
-        run: |
-          set -euxo pipefail
-          mkdir -p "$HOME/bin"
-          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo \
-            -o "$HOME/bin/repo"
-          chmod 0755 "$HOME/bin/repo"
-          echo "$HOME/bin" >> "$GITHUB_PATH"
-          "$HOME/bin/repo" --version
+struct x6886_maps_req {
+	__s32 pid;
+	__u32 pad;
+	__u64 index;
+	__u64 count;
+	__u64 ubuf;
+};
 
-      - name: Verify stock inputs
-        shell: bash
-        run: |
-          set -euxo pipefail
-          test -s "$STOCK_INPUT_DIR/config.txt"
-          test -s "$STOCK_INPUT_DIR/Module.symvers"
-          grep -q '^CONFIG_CC_VERSION_TEXT=.*clang version 19.0.1' \
-            "$STOCK_INPUT_DIR/config.txt"
-          grep -q '^0xe976b219[[:space:]]module_layout[[:space:]]vmlinux' \
-            "$STOCK_INPUT_DIR/Module.symvers"
-          sha256sum "$STOCK_INPUT_DIR/config.txt" \
-            "$STOCK_INPUT_DIR/Module.symvers" \
-            | tee "$GITHUB_WORKSPACE/stock-inputs.sha256"
+struct x6886_mem_req {
+	__s32 pid;
+	__u32 flags;
+	__u64 addr;
+	__u64 len;
+	__u64 ubuf;
+};
 
-      - name: Build original X6886 GKI with KernelSU-Next
-        shell: bash
-        run: |
-          set -euxo pipefail
-          export PATH="$HOME/bin:$PATH"
-          bash scripts/build_x6886.sh
+struct x6886_touch_req {
+	__s32 slot;
+	__s32 x;
+	__s32 y;
+	__u32 period_ms;
+};
 
-      - name: Publish build summary
-        if: always()
-        shell: bash
-        run: |
-          {
-            echo "## X6886 kernel build"
-            echo
-            echo "- Kernel source: b575a0b6e6473964ce34c8c826208c18ca54c498"
-            echo "- KernelSU-Next: v3.4.2"
-            echo "- SUSFS: excluded"
-            echo
-            if [ -f out-x6886/report/status.txt ]; then
-              cat out-x6886/report/status.txt
-            else
-              echo "Build did not reach the final status gate."
-            fi
-            echo
-            if [ -f out-x6886/report/kmi-compare.txt ]; then
-              echo "### KMI comparison"
-              echo '```text'
-              cat out-x6886/report/kmi-compare.txt
-              echo '```'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+#define X6886_IOC_GET_RAM       _IOR(X6886_IOC_MAGIC, 1, struct x6886_ram_stats)
+#define X6886_IOC_MAPS          _IOWR(X6886_IOC_MAGIC, 2, struct x6886_maps_req)
+#define X6886_IOC_READ          _IOWR(X6886_IOC_MAGIC, 3, struct x6886_mem_req)
+#define X6886_IOC_WRITE         _IOWR(X6886_IOC_MAGIC, 4, struct x6886_mem_req)
+#define X6886_IOC_ABI           _IOR(X6886_IOC_MAGIC, 5, __u32)
+#define X6886_IOC_TOUCH_GRAB    _IOW(X6886_IOC_MAGIC, 6, struct x6886_touch_req)
+#define X6886_IOC_TOUCH_MOVE    _IOW(X6886_IOC_MAGIC, 7, struct x6886_touch_req)
+#define X6886_IOC_TOUCH_RELEASE _IO(X6886_IOC_MAGIC, 8)
+#define X6886_IOC_TOUCH_STATE   _IOR(X6886_IOC_MAGIC, 9, struct x6886_touch_req)
 
-      - name: Upload kernel and reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: x6886-kernelsu-next-${{ github.run_number }}
-          path: |
-            out-x6886/dist/**
-            out-x6886/report/**
-            stock-inputs.sha256
-          if-no-files-found: warn
-          compression-level: 0
-          retention-days: 14
+#endif
+X6886_EOF
+
+cat > "$D/x6886_diag.c" <<'X6886_EOF'
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * X6886 diagnostics: aggregate memory statistics, passive MT input trace,
+ * cross-process VM inspection, and kernel-side multitouch hijack.
+ */
+#include <linux/dcache.h>
+#include <linux/fs.h>
+#include <linux/hrtimer.h>
+#include <linux/input.h>
+#include <linux/jiffies.h>
+#include <linux/limits.h>
+#include <linux/miscdevice.h>
+#include <linux/mm.h>
+#include <linux/mm_types.h>
+#include <linux/mman.h>
+#include <linux/module.h>
+#include <linux/path.h>
+#include <linux/pid.h>
+#include <linux/poll.h>
+#include <linux/rcupdate.h>
+#include <linux/sched.h>
+#include <linux/sched/mm.h>
+#include <linux/sched/task.h>
+#include <linux/slab.h>
+#include <linux/spinlock.h>
+#include <linux/string.h>
+#include <linux/sysinfo.h>
+#include <linux/timekeeping.h>
+#include <linux/uaccess.h>
+#include <linux/vmalloc.h>
+#include <linux/wait.h>
+
+#include "x6886_diag_abi.h"
+
+#define X6886_RING_SIZE 256
+
+static struct x6886_touch_event event_ring[X6886_RING_SIZE];
+static unsigned int ring_head, ring_tail;
+static DEFINE_SPINLOCK(ring_lock);
+static DECLARE_WAIT_QUEUE_HEAD(event_wait);
+
+struct x6886_touch {
+	struct input_dev *dev;
+	struct hrtimer timer;
+	spinlock_t lock;
+	bool active;
+	int last_slot;
+	unsigned int slot;
+	unsigned int period;
+	int x, y;
+};
+
+static struct x6886_touch touch = {
+	.lock = __SPIN_LOCK_UNLOCKED(touch.lock),
+};
+
+static int x6886_open(struct inode *inode, struct file *file)
+{
+	return 0;
+}
+
+static ssize_t x6886_read(struct file *file, char __user *buf,
+			  size_t len, loff_t *ppos)
+{
+	struct x6886_touch_event ev;
+	size_t copied = 0;
+
+	if (len < sizeof(ev))
+		return -EINVAL;
+
+	while (len - copied >= sizeof(ev)) {
+		unsigned long flags;
+		bool available;
+
+		spin_lock_irqsave(&ring_lock, flags);
+		available = ring_tail != ring_head;
+		if (available) {
+			ev = event_ring[ring_tail];
+			ring_tail = (ring_tail + 1) % X6886_RING_SIZE;
+		}
+		spin_unlock_irqrestore(&ring_lock, flags);
+
+		if (!available) {
+			if (copied)
+				break;
+			if (file->f_flags & O_NONBLOCK)
+				return -EAGAIN;
+			if (wait_event_interruptible(event_wait,
+						     READ_ONCE(ring_head) !=
+						     READ_ONCE(ring_tail)))
+				return -ERESTARTSYS;
+			continue;
+		}
+		if (copy_to_user(buf + copied, &ev, sizeof(ev)))
+			return copied ? copied : -EFAULT;
+		copied += sizeof(ev);
+	}
+	return copied;
+}
+
+static __poll_t x6886_poll(struct file *file, poll_table *wait)
+{
+	poll_wait(file, &event_wait, wait);
+	return READ_ONCE(ring_head) != READ_ONCE(ring_tail) ?
+		EPOLLIN | EPOLLRDNORM : 0;
+}
+
+/* ---- process memory ---- */
+
+static struct task_struct *x6886_get_task(__s32 nr)
+{
+	struct task_struct *task;
+
+	rcu_read_lock();
+	task = pid_task(find_vpid(nr), PIDTYPE_PID);
+	if (task)
+		get_task_struct(task);
+	rcu_read_unlock();
+
+	return task;
+}
+
+static void x6886_vma_name(struct vm_area_struct *vma, struct mm_struct *mm,
+			   char *dst, char *pathbuf)
+{
+	char *p;
+
+	dst[0] = '\0';
+
+	if (vma->vm_file) {
+		p = d_path(&vma->vm_file->f_path, pathbuf, PATH_MAX);
+		if (!IS_ERR(p))
+			strscpy(dst, p, X6886_VMA_NAME);
+		else
+			strscpy(dst, "[file]", X6886_VMA_NAME);
+	} else if (vma->vm_start <= mm->start_stack &&
+		   vma->vm_end > mm->start_stack) {
+		strscpy(dst, "[stack]", X6886_VMA_NAME);
+	} else if (vma->vm_start <= mm->brk && vma->vm_end > mm->start_brk) {
+		strscpy(dst, "[heap]", X6886_VMA_NAME);
+	} else if (vma->vm_flags & VM_EXEC) {
+		strscpy(dst, "[anon:exec]", X6886_VMA_NAME);
+	} else {
+		strscpy(dst, "[anon]", X6886_VMA_NAME);
+	}
+}
+
+static long x6886_maps(void __user *argp)
+{
+	struct x6886_maps_req q;
+	struct task_struct *task;
+	struct mm_struct *mm;
+	struct vm_area_struct *vma;
+	struct x6886_vma_info *out;
+	char *pathbuf;
+	unsigned long skip, n = 0;
+	long ret;
+
+	if (copy_from_user(&q, argp, sizeof(q)))
+		return -EFAULT;
+	if (!q.count || q.count > X6886_MAX_MAPS)
+		return -EINVAL;
+
+	task = x6886_get_task(q.pid);
+	if (!task)
+		return -ESRCH;
+	mm = get_task_mm(task);
+	put_task_struct(task);
+	if (!mm)
+		return -EINVAL;
+
+	out = kcalloc(q.count, sizeof(*out), GFP_KERNEL);
+	pathbuf = kmalloc(PATH_MAX, GFP_KERNEL);
+	if (!out || !pathbuf) {
+		ret = -ENOMEM;
+		goto out_free;
+	}
+
+	skip = q.index;
+	mmap_read_lock(mm);
+	for (vma = mm->mmap; vma && n < q.count; vma = vma->vm_next) {
+		struct x6886_vma_info *info;
+
+		if (skip) {
+			skip--;
+			continue;
+		}
+		info = &out[n];
+		info->start = vma->vm_start;
+		info->end = vma->vm_end;
+		info->size = vma->vm_end - vma->vm_start;
+		info->vm_flags = vma->vm_flags;
+		info->prot = ((vma->vm_flags & VM_READ) ? PROT_READ : 0) |
+			     ((vma->vm_flags & VM_WRITE) ? PROT_WRITE : 0) |
+			     ((vma->vm_flags & VM_EXEC) ? PROT_EXEC : 0);
+		x6886_vma_name(vma, mm, info->name, pathbuf);
+		n++;
+	}
+	mmap_read_unlock(mm);
+
+	if (n && copy_to_user((void __user *)(uintptr_t)q.ubuf, out,
+			      n * sizeof(*out)))
+		n = 0;
+	ret = n;
+out_free:
+	kfree(pathbuf);
+	kvfree(out);
+	mmput(mm);
+	return ret;
+}
+
+static long x6886_mem(void __user *argp, unsigned int gup)
+{
+	struct x6886_mem_req r;
+	struct task_struct *task;
+	void *kbuf;
+	long done;
+	int ret;
+
+	if (copy_from_user(&r, argp, sizeof(r)))
+		return -EFAULT;
+	if (!r.len || r.len > X6886_MAX_XFER)
+		return -EINVAL;
+	if (!access_ok((void __user *)(uintptr_t)r.ubuf, r.len))
+		return -EFAULT;
+
+	task = x6886_get_task(r.pid);
+	if (!task)
+		return -ESRCH;
+
+	kbuf = kvmalloc(r.len, GFP_KERNEL);
+	if (!kbuf) {
+		put_task_struct(task);
+		return -ENOMEM;
+	}
+
+	done = access_process_vm(task, (unsigned long)r.addr, kbuf, r.len,
+				 gup | FOLL_FORCE);
+	put_task_struct(task);
+
+	if (done <= 0) {
+		ret = done ?: -EIO;
+		goto out;
+	}
+
+	if (gup & FOLL_WRITE)
+		ret = copy_from_user(kbuf, (void __user *)(uintptr_t)r.ubuf,
+				     done) ? -EFAULT : done;
+	else
+		ret = copy_to_user((void __user *)(uintptr_t)r.ubuf, kbuf,
+				   done) ? -EFAULT : done;
+out:
+	kvfree(kbuf);
+	return ret;
+}
+
+/* ---- touch hijack ---- */
+
+static void x6886_clamp(struct input_dev *dev, int *x, int *y)
+{
+	int maxx = input_abs_get_max(dev, ABS_MT_POSITION_X);
+	int maxy = input_abs_get_max(dev, ABS_MT_POSITION_Y);
+
+	if (*x < 0)
+		*x = 0;
+	if (*y < 0)
+		*y = 0;
+	if (maxx > 0 && *x > maxx)
+		*x = maxx;
+	if (maxy > 0 && *y > maxy)
+		*y = maxy;
+}
+
+static enum hrtimer_restart x6886_touch_tick(struct hrtimer *t)
+{
+	struct input_dev *dev;
+	unsigned int slot;
+	int x, y;
+	unsigned long flags;
+
+	spin_lock_irqsave(&touch.lock, flags);
+	dev = touch.dev;
+	slot = touch.slot;
+	x = touch.x;
+	y = touch.y;
+	spin_unlock_irqrestore(&touch.lock, flags);
+
+	if (!dev)
+		return HRTIMER_NORESTART;
+
+	input_event(dev, EV_ABS, ABS_MT_SLOT, slot);
+	input_event(dev, EV_ABS, ABS_MT_POSITION_X, x);
+	input_event(dev, EV_ABS, ABS_MT_POSITION_Y, y);
+	input_event(dev, EV_SYN, SYN_REPORT, 0);
+
+	hrtimer_forward_now(t, ms_to_ktime(touch.period));
+	return HRTIMER_RESTART;
+}
+
+static long x6886_touch_grab(struct x6886_touch_req *r)
+{
+	struct input_dev *dev = READ_ONCE(touch.dev);
+	unsigned long flags;
+	unsigned int period;
+
+	if (!dev)
+		return -ENODEV;
+	if (r->slot < 0 || r->slot > 9)
+		return -EINVAL;
+
+	x6886_clamp(dev, &r->x, &r->y);
+	period = r->period_ms ? r->period_ms : 8;
+	if (period < 2)
+		period = 2;
+	if (period > 50)
+		period = 50;
+
+	spin_lock_irqsave(&touch.lock, flags);
+	touch.slot = r->slot;
+	touch.x = r->x;
+	touch.y = r->y;
+	touch.period = period;
+	touch.active = true;
+	spin_unlock_irqrestore(&touch.lock, flags);
+
+	hrtimer_start(&touch.timer, ms_to_ktime(period), HRTIMER_MODE_REL);
+	return 0;
+}
+
+static long x6886_touch_move(struct x6886_touch_req *r)
+{
+	struct input_dev *dev = READ_ONCE(touch.dev);
+	unsigned long flags;
+	int ret = 0;
+
+	if (!dev)
+		return -ENODEV;
+	x6886_clamp(dev, &r->x, &r->y);
+
+	spin_lock_irqsave(&touch.lock, flags);
+	if (!touch.active)
+		ret = -EINVAL;
+	else {
+		touch.x = r->x;
+		touch.y = r->y;
+	}
+	spin_unlock_irqrestore(&touch.lock, flags);
+
+	return ret;
+}
+
+static long x6886_touch_release(void)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&touch.lock, flags);
+	touch.active = false;
+	spin_unlock_irqrestore(&touch.lock, flags);
+
+	hrtimer_cancel(&touch.timer);
+	return 0;
+}
+
+static long x6886_ioctl(struct file *file, unsigned int cmd,
+			unsigned long arg)
+{
+	struct sysinfo si;
+	struct x6886_ram_stats stats;
+	struct x6886_touch_req tr;
+	void __user *argp = (void __user *)arg;
+
+	switch (cmd) {
+	case X6886_IOC_GET_RAM:
+		si_meminfo(&si);
+		si_swapinfo(&si);
+		stats.totalram_bytes = (u64)si.totalram * si.mem_unit;
+		stats.freeram_bytes = (u64)si.freeram * si.mem_unit;
+		stats.bufferram_bytes = (u64)si.bufferram * si.mem_unit;
+		stats.sharedram_bytes = (u64)si.sharedram * si.mem_unit;
+		stats.totalswap_bytes = (u64)si.totalswap * si.mem_unit;
+		stats.freeswap_bytes = (u64)si.freeswap * si.mem_unit;
+		return copy_to_user(argp, &stats, sizeof(stats)) ? -EFAULT : 0;
+	case X6886_IOC_ABI:
+		return put_user(X6886_ABI_VERSION, (__u32 __user *)argp);
+	case X6886_IOC_MAPS:
+		return x6886_maps(argp);
+	case X6886_IOC_READ:
+		return x6886_mem(argp, 0);
+	case X6886_IOC_WRITE:
+		return x6886_mem(argp, FOLL_WRITE);
+	case X6886_IOC_TOUCH_GRAB:
+		if (copy_from_user(&tr, argp, sizeof(tr)))
+			return -EFAULT;
+		return x6886_touch_grab(&tr);
+	case X6886_IOC_TOUCH_MOVE:
+		if (copy_from_user(&tr, argp, sizeof(tr)))
+			return -EFAULT;
+		return x6886_touch_move(&tr);
+	case X6886_IOC_TOUCH_RELEASE:
+		return x6886_touch_release();
+	case X6886_IOC_TOUCH_STATE:
+		tr.slot = touch.active ? (int)touch.slot : -1;
+		tr.x = touch.x;
+		tr.y = touch.y;
+		tr.period_ms = touch.period;
+		return copy_to_user(argp, &tr, sizeof(tr)) ? -EFAULT : 0;
+	default:
+		return -ENOTTY;
+	}
+}
+
+static const struct file_operations x6886_fops = {
+	.owner = THIS_MODULE,
+	.open = x6886_open,
+	.read = x6886_read,
+	.poll = x6886_poll,
+	.unlocked_ioctl = x6886_ioctl,
+	.llseek = no_llseek,
+};
+
+static struct miscdevice x6886_misc = {
+	.minor = MISC_DYNAMIC_MINOR,
+	.name = "x6886_diag",
+	.fops = &x6886_fops,
+	.mode = 0666,
+};
+
+static void x6886_input_event(struct input_handle *handle,
+			      unsigned int type, unsigned int code, int value)
+{
+	struct x6886_touch_event *ev;
+	unsigned long flags;
+
+	if (type != EV_ABS && type != EV_KEY)
+		return;
+	if (type == EV_ABS &&
+	    code != ABS_MT_SLOT && code != ABS_MT_TRACKING_ID &&
+	    code != ABS_MT_POSITION_X && code != ABS_MT_POSITION_Y &&
+	    code != ABS_MT_PRESSURE)
+		return;
+	if (type == EV_KEY && code != BTN_TOUCH)
+		return;
+
+	if (type == EV_ABS && code == ABS_MT_SLOT)
+		WRITE_ONCE(touch.last_slot, value);
+
+	spin_lock_irqsave(&ring_lock, flags);
+	if ((ring_head + 1) % X6886_RING_SIZE == ring_tail)
+		ring_tail = (ring_tail + 1) % X6886_RING_SIZE;
+	ev = &event_ring[ring_head];
+	ev->timestamp_ns = ktime_get_ns();
+	ev->type = type;
+	ev->code = code;
+	ev->value = value;
+	ring_head = (ring_head + 1) % X6886_RING_SIZE;
+	spin_unlock_irqrestore(&ring_lock, flags);
+	wake_up_interruptible(&event_wait);
+}
+
+static int x6886_input_connect(struct input_handler *handler,
+			       struct input_dev *dev,
+			       const struct input_device_id *id)
+{
+	struct input_handle *handle;
+	int error;
+
+	if (!test_bit(EV_ABS, dev->evbit) ||
+	    !test_bit(ABS_MT_TRACKING_ID, dev->absbit))
+		return -ENODEV;
+
+	handle = kzalloc(sizeof(*handle), GFP_KERNEL);
+	if (!handle)
+		return -ENOMEM;
+	handle->dev = dev;
+	handle->handler = handler;
+	handle->name = "x6886_diag";
+	error = input_register_handle(handle);
+	if (error)
+		goto err_free;
+	error = input_open_device(handle);
+	if (error)
+		goto err_unregister;
+
+	WRITE_ONCE(touch.dev, input_get_device(dev));
+	return 0;
+
+err_unregister:
+	input_unregister_handle(handle);
+err_free:
+	kfree(handle);
+	return error;
+}
+
+static void x6886_input_disconnect(struct input_handle *handle)
+{
+	struct input_dev *dev = READ_ONCE(touch.dev);
+
+	x6886_touch_release();
+	if (dev) {
+		WRITE_ONCE(touch.dev, NULL);
+		input_put_device(dev);
+	}
+
+	input_close_device(handle);
+	input_unregister_handle(handle);
+	kfree(handle);
+}
+
+static const struct input_device_id x6886_ids[] = {
+	{ .flags = INPUT_DEVICE_ID_MATCH_EVBIT,
+	  .evbit = { BIT_MASK(EV_ABS) } },
+	{ },
+};
+MODULE_DEVICE_TABLE(input, x6886_ids);
+
+static struct input_handler x6886_handler = {
+	.event = x6886_input_event,
+	.connect = x6886_input_connect,
+	.disconnect = x6886_input_disconnect,
+	.name = "x6886_diag",
+	.id_table = x6886_ids,
+};
+
+static int __init x6886_diag_init(void)
+{
+	int error;
+
+	hrtimer_init(&touch.timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	touch.timer.function = x6886_touch_tick;
+
+	error = misc_register(&x6886_misc);
+	if (error)
+		return error;
+	error = input_register_handler(&x6886_handler);
+	if (error) {
+		misc_deregister(&x6886_misc);
+		return error;
+	}
+	pr_info("x6886_diag: RAM stats, touch trace, VM inspect, touch hijack (abi %d)\n",
+		X6886_ABI_VERSION);
+	return 0;
+}
+
+static void __exit x6886_diag_exit(void)
+{
+	input_unregister_handler(&x6886_handler);
+	misc_deregister(&x6886_misc);
+	hrtimer_cancel(&touch.timer);
+}
+
+module_init(x6886_diag_init);
+module_exit(x6886_diag_exit);
+MODULE_DESCRIPTION("X6886 RAM diagnostics, touch trace, cross-process VM access, touch hijack");
+MODULE_LICENSE("GPL");
+X6886_EOF
+
+cat > "$D/Kconfig" <<'X6886_EOF'
+config X6886_DIAG
+	bool "X6886 RAM diagnostics, touch tracking and VM inspection"
+	depends on ARM64 && INPUT && MMU
+	help
+	  Exposes aggregate RAM/swap statistics, a read-only stream of
+	  physical multitouch input events, cross-process virtual memory
+	  access (VMA enumeration, remote read and remote write by PID),
+	  and kernel-side multitouch hijack driven from userspace.
+X6886_EOF
+
+mkdir -p tools/x6886_memread tools/x6886_aim stock-images
+
+cat > tools/x6886_memread/x6886_memread.c <<'X6886_EOF'
+// SPDX-License-Identifier: GPL-2.0
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/ioctl.h>
+
+#include "x6886_diag_abi.h"
+
+#define DEV "/dev/x6886_diag"
+#define CHUNK (1u << 20)
+
+static int open_dev(void)
+{
+	uint32_t abi = 0;
+	int fd = open(DEV, O_RDWR | O_CLOEXEC);
+
+	if (fd < 0) {
+		fprintf(stderr, "open %s: %s\n", DEV, strerror(errno));
+		exit(1);
+	}
+	if (ioctl(fd, X6886_IOC_ABI, &abi) < 0 || abi != X6886_ABI_VERSION) {
+		fprintf(stderr, "ABI mismatch: driver %u, tool %u\n", abi,
+			(unsigned)X6886_ABI_VERSION);
+		exit(1);
+	}
+	return fd;
+}
+
+static pid_t resolve(const char *arg)
+{
+	char path[64], buf[256];
+	DIR *d;
+	struct dirent *e;
+	pid_t pid;
+	int fd;
+	ssize_t n;
+
+	if ((pid = (pid_t)strtol(arg, NULL, 10)) > 0)
+		return pid;
+
+	d = opendir("/proc");
+	if (!d)
+		return -1;
+	while ((e = readdir(d))) {
+		if (e->d_name[0] < '0' || e->d_name[0] > '9')
+			continue;
+		snprintf(path, sizeof(path), "/proc/%s/cmdline", e->d_name);
+		fd = open(path, O_RDONLY);
+		if (fd < 0)
+			continue;
+		n = read(fd, buf, sizeof(buf) - 1);
+		close(fd);
+		if (n <= 0)
+			continue;
+		buf[n] = 0;
+		if (strstr(buf, arg)) {
+			pid = (pid_t)atoi(e->d_name);
+			closedir(d);
+			return pid;
+		}
+	}
+	closedir(d);
+	return -1;
+}
+
+static ssize_t read_mem(int fd, pid_t pid, uint64_t addr, void *buf, size_t len)
+{
+	struct x6886_mem_req r = {
+		.pid = pid, .addr = addr, .len = len, .ubuf = (uint64_t)buf,
+	};
+	long ret = ioctl(fd, X6886_IOC_READ, &r);
+
+	return ret < 0 ? -errno : ret;
+}
+
+static int list_maps(int fd, pid_t pid, struct x6886_vma_info **out)
+{
+	struct x6886_maps_req q = { .pid = pid, .index = 0,
+				    .count = X6886_MAX_MAPS };
+	struct x6886_vma_info *v;
+	long n;
+
+	v = calloc(X6886_MAX_MAPS, sizeof(*v));
+	if (!v)
+		return -1;
+	q.ubuf = (uint64_t)v;
+	n = ioctl(fd, X6886_IOC_MAPS, &q);
+	if (n < 0) {
+		free(v);
+		return -1;
+	}
+	*out = v;
+	return (int)n;
+}
+
+static int cmd_maps(int fd, const char *arg)
+{
+	struct x6886_vma_info *v;
+	pid_t pid = resolve(arg);
+	int n, i;
+
+	if (pid <= 0) {
+		fprintf(stderr, "no such process: %s\n", arg);
+		return 1;
+	}
+	n = list_maps(fd, pid, &v);
+	if (n < 0) {
+		perror("maps");
+		return 1;
+	}
+	printf("pid %d: %d regions\n", pid, n);
+	for (i = 0; i < n; i++)
+		printf("%016" PRIx64 "-%016" PRIx64 " %c%c%c %8" PRIu64 " %s\n",
+		       v[i].start, v[i].end,
+		       (v[i].prot & PROT_READ) ? 'r' : '-',
+		       (v[i].prot & PROT_WRITE) ? 'w' : '-',
+		       (v[i].prot & PROT_EXEC) ? 'x' : '-',
+		       v[i].size, v[i].name);
+	free(v);
+	return 0;
+}
+
+static int cmd_read(int fd, const char *arg, const char *hexaddr,
+		    const char *hexlen)
+{
+	uint64_t addr = strtoull(hexaddr, NULL, 16);
+	size_t len = strtoul(hexlen, NULL, 0);
+	unsigned char *buf;
+	pid_t pid = resolve(arg);
+	ssize_t n;
+	size_t i;
+
+	if (pid <= 0) {
+		fprintf(stderr, "no such process: %s\n", arg);
+		return 1;
+	}
+	buf = malloc(len ? len : 1);
+	if (!buf)
+		return 1;
+	n = read_mem(fd, pid, addr, buf, len);
+	if (n < 0) {
+		perror("read");
+		free(buf);
+		return 1;
+	}
+	for (i = 0; i < (size_t)n; i++) {
+		if (i % 16 == 0)
+			printf("%016" PRIx64 " ", addr + i);
+		printf("%02x ", buf[i]);
+		if (i % 16 == 15 || i + 1 == (size_t)n)
+			printf("\n");
+	}
+	free(buf);
+	return 0;
+}
+
+static size_t type_size(const char *t)
+{
+	if (!strcmp(t, "u8"))  return 1;
+	if (!strcmp(t, "u16")) return 2;
+	if (!strcmp(t, "u32") || !strcmp(t, "f32")) return 4;
+	if (!strcmp(t, "u64") || !strcmp(t, "f64")) return 8;
+	return 0;
+}
+
+static void encode(const char *t, const char *val, unsigned char *out,
+		   size_t sz)
+{
+	uint64_t u = strtoull(val, NULL, 0);
+	double d = strtod(val, NULL);
+
+	if (sz == 1)
+		*(uint8_t *)out = (uint8_t)u;
+	else if (sz == 2)
+		*(uint16_t *)out = (uint16_t)u;
+	else if (sz == 4 && t[0] == 'f') {
+		float f = (float)d;
+
+		memcpy(out, &f, 4);
+	} else if (sz == 4) {
+		*(uint32_t *)out = (uint32_t)u;
+	} else if (t[0] == 'f') {
+		memcpy(out, &d, 8);
+	} else {
+		*(uint64_t *)out = u;
+	}
+}
+
+static int cmd_scan(int fd, const char *arg, const char *type,
+		    const char *val, const char *maxhits)
+{
+	unsigned char want[8], page[CHUNK];
+	struct x6886_vma_info *v;
+	size_t sz = type_size(type);
+	unsigned long max = maxhits ? strtoul(maxhits, NULL, 0) : 16;
+	unsigned long hits = 0;
+	pid_t pid = resolve(arg);
+	int n, i;
+
+	if (pid <= 0 || !sz) {
+		fprintf(stderr,
+			"usage: scan <pid|name> <u8|u16|u32|u64|f32|f64> <value> [max]\n");
+		return 1;
+	}
+	encode(type, val, want, sz);
+	n = 
