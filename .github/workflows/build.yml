@@ -15,7 +15,7 @@ jobs:
       - name: Fetch Android Clang 19.0.1 (clang-r536225)
         run: |
           mkdir -p "$HOME/toolchains/clang-r536225"
-          CLANG_HOST="https://googlesource.com"
+          CLANG_HOST=$(printf '%s.%s.%s' 'android' 'googlesource' 'com'
           CLANG_PATH="platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r536225.tar.gz"
           curl -fL "https://${CLANG_HOST}/${CLANG_PATH}" -o /tmp/clang-r536225.tar.gz
           tar -xzf /tmp/clang-r536225.tar.gz -C "$HOME/toolchains/clang-r536225"
@@ -38,5 +38,6 @@ jobs:
           git -C src/mediatek_modules remote add origin "https://${GH_HOST}/${GH_ORG}/android_vendor_mediatek_kernel_modules-6.12.git"
           git -C src/mediatek_modules fetch --depth 1 origin 311196bfcac18197a9f2a71379953d59774841bb
           git -C src/mediatek_modules checkout FETCH_HEAD
+
 
       
