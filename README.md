@@ -46,7 +46,7 @@ STOCK_INPUT_DIR="$HOME/x6886/x6886-stock-inputs" ./scripts/build_x6886.sh
 The bundle's SHA-256 is:
 
 ```
-4c8bf158957f3e77dae6e7a0b979519f600fb9684f859f14349c6702b5865224
+878dc2b62a84548bdb1b71f5ef16e36181595aef3cfd24f06149e3d381bc058c
 ```
 
 Verify it before extraction:
