@@ -60,7 +60,7 @@ for key in ("CONFIG_KSU",):
 if re.search(r"(?m)^CONFIG_(?:SUSFS|KSU_SUSFS)=y$", text):
     raise SystemExit("Stock config contains an enabled SUSFS option; refusing.")
 text = text.rstrip() + "\n\n# KernelSU-Next only; SUSFS intentionally excluded\n"
-text += "CONFIG_KSU=y\\nCONFIG_X6886_DIAG=y\\n"
+text += "CONFIG_KSU=y\nCONFIG_X6886_DIAG=y\n"
 open(dst, "w", encoding="utf-8").write(text)
 PY
 
